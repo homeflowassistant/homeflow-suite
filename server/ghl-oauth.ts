@@ -10,9 +10,9 @@
  * Route: GET /api/ghl/oauth/callback?code=...
  */
 
-import { createPublicKey, verify as verifySignature } from "crypto";
 import type { Express, Request, Response } from "express";
 import { ENV } from "./_core/env.js";
+import { verifyHighLevelWebhook } from "./helpers/webhookSignature.js";
 import {
   exchangeCodeForTokens,
   getAgencyInstallation,
@@ -189,8 +189,10 @@ async function processLocationInstall(
 
 /**
  * Verify HighLevel's webhook signature over the raw request body.
- * Supports the RSA-SHA256 `x-wh-signature` header and the Ed25519
- * `x-ghl-signature` header. Only enforced when GHL_WEBHOOK_PUBLIC_KEY is set.
+ * Supports the Ed25519 `x-ghl-signature` header (HighLevel's built-in current and new
+ * keys, plus any configured Ed25519 key) and the legacy RSA-SHA256 `x-wh-signature`
+ * header (configured RSA keys). Accepts either key during HighLevel's Dec 21, 2026
+ * key rotation. Only enforced when GHL_WEBHOOK_PUBLIC_KEY is set.
  */
 function isWebhookSignatureValid(req: Request): boolean {
   if (!ENV.ghlWebhookPublicKey) return true;
@@ -201,26 +203,14 @@ function isWebhookSignatureValid(req: Request): boolean {
     const value = req.headers[name];
     return typeof value === "string" ? value.trim() : "";
   };
-  const ed25519Signature = headerValue("x-ghl-signature");
-  const rsaSignature = headerValue("x-wh-signature");
-  const signature = ed25519Signature || rsaSignature;
-  if (!signature) return false;
-
-  try {
-    const key = createPublicKey(ENV.ghlWebhookPublicKey);
-    const algorithm = key.asymmetricKeyType === "ed25519" ? null : "sha256";
-    return verifySignature(
-      algorithm,
-      Buffer.from(rawBody, "utf8"),
-      key,
-      Buffer.from(signature, "base64")
-    );
-  } catch (error) {
-    console.error("[GHL Webhook] Signature verification error", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return false;
-  }
+  return verifyHighLevelWebhook(
+    rawBody,
+    {
+      ghlSignature: headerValue("x-ghl-signature") || undefined,
+      whSignature: headerValue("x-wh-signature") || undefined,
+    },
+    ENV.ghlWebhookPublicKey
+  );
 }
 
 /**

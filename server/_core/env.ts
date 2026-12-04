@@ -18,8 +18,10 @@ export const ENV = {
   ghlSsoKey: (process.env.GHL_APP_SSO_KEY ?? "").trim(),
   // enforce (default when the SSO key is set) | report (log only) | off
   authMode: process.env.HOMEFLOW_AUTH_MODE ?? "enforce",
-  // PEM public key HighLevel uses to sign webhooks (x-wh-signature). When
-  // set, unsigned or invalid /api/ghl/webhook requests are rejected.
+  // PEM public key(s) HighLevel signs webhooks with (one or more blocks; RSA for
+  // x-wh-signature, Ed25519 for x-ghl-signature). When set, unsigned or invalid
+  // /api/ghl/webhook requests are rejected. HighLevel's current and new Ed25519
+  // keys are built in (server/helpers/webhookSignature.ts).
   ghlWebhookPublicKey: (process.env.GHL_WEBHOOK_PUBLIC_KEY ?? "")
     .replace(/\\n/g, "\n")
     .trim(),
