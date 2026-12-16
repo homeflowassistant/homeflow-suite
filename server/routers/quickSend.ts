@@ -24,10 +24,14 @@ const GHL_API_VERSION = "2021-07-28";
 const QUICK_SEND_TAG = "quick-send";
 
 // ─── GHL Headers Helper ──────────────────────────────────────────────
-function ghlHeaders(accessToken: string, contentType = "application/json") {
+function ghlHeaders(
+  accessToken: string,
+  contentType = "application/json",
+  apiVersion: string = GHL_API_VERSION
+) {
   return {
     Authorization: `Bearer ${accessToken}`,
-    Version: GHL_API_VERSION,
+    Version: apiVersion,
     "Content-Type": contentType,
     Accept: "application/json",
   };
@@ -132,64 +136,57 @@ export const quickSendRouter = router({
     }),
 });
 
-// ─── Helper: List contacts with pagination ───────────────────────────
-async function listContacts(
-  locationId: string,
-  accessToken: string,
-  page: number,
-  pageSize: number
-): Promise<{ contacts: any[]; total: number; page: number; pageSize: number }> {
-  const url = `${GHL_BASE_URL}/contacts/?locationId=${encodeURIComponent(locationId)}&page=${page}&limit=${pageSize}`;
+// ─── Helper: List / search contacts ──────────────────────────────────
+// Uses GHL's POST /contacts/search, which pages by page number and returns
+// the real total. (The old GET /contacts/ endpoint ignores `page`, pages by
+// startAfterId and reports the total in meta.total, so the modal showed at
+// most 100 contacts and "All Contacts" kept re-reading the first page.)
+type ContactPage = {
+  contacts: any[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Cursor for the next page (GHL's searchAfter of the last contact). */
+  nextSearchAfter?: unknown[];
+};
 
-  const resp = await fetch(url, {
-    method: "GET",
-    headers: ghlHeaders(accessToken),
-  });
-
-  if (!resp.ok) {
-    const body = await resp.text();
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: `Failed to fetch contacts: ${resp.status} ${body}`,
-    });
-  }
-
-  const data = (await resp.json()) as any;
-  const contacts = (data.contacts || []).map((c: any) => ({
+function mapContact(c: any) {
+  return {
     id: c.id,
     firstName: c.firstName || "",
     lastName: c.lastName || "",
-    name: c.name || "",
+    name: c.name || c.contactName || "",
     email: c.email || "",
     phone: c.phone || "",
-  }));
-
-  return {
-    contacts,
-    total: data.totalCount || contacts.length,
-    page,
-    pageSize,
   };
 }
 
-// ─── Helper: Search contacts ─────────────────────────────────────────
-async function searchContacts(
+export function readSearchTotal(data: any, fallback: number): number {
+  const total = Number(
+    data?.total ?? data?.totalCount ?? data?.count ?? data?.meta?.total
+  );
+  return Number.isFinite(total) && total >= fallback ? total : fallback;
+}
+
+async function searchContactsPage(
   locationId: string,
   accessToken: string,
-  query: string,
   page: number,
-  pageSize: number
-): Promise<{ contacts: any[]; total: number; page: number; pageSize: number }> {
-  const url = `${GHL_BASE_URL}/contacts/search`;
-
-  const resp = await fetch(url, {
+  pageSize: number,
+  query?: string,
+  searchAfter?: unknown[]
+): Promise<ContactPage> {
+  // Search Contacts (v3): `page` works up to page x pageLimit = 10,000;
+  // `searchAfter` (when sent, page is ignored) reads past that.
+  const resp = await fetch(`${GHL_BASE_URL}/contacts/search`, {
     method: "POST",
-    headers: ghlHeaders(accessToken),
+    headers: ghlHeaders(accessToken, undefined, "v3"),
     body: JSON.stringify({
       locationId,
-      searchText: query,
-      page,
-      limit: pageSize,
+      pageLimit: pageSize,
+      ...(searchAfter ? { searchAfter } : { page }),
+      ...(query ? { query: query.slice(0, 75) } : {}),
+      sort: [{ field: "dateAdded", direction: "desc" }],
     }),
   });
 
@@ -197,26 +194,40 @@ async function searchContacts(
     const body = await resp.text();
     throw new TRPCError({
       code: "INTERNAL_SERVER_ERROR",
-      message: `Failed to search contacts: ${resp.status} ${body}`,
+      message: `Failed to ${query ? "search" : "fetch"} contacts: ${resp.status} ${body}`,
     });
   }
 
   const data = (await resp.json()) as any;
-  const contacts = (data.contacts || []).map((c: any) => ({
-    id: c.id,
-    firstName: c.firstName || "",
-    lastName: c.lastName || "",
-    name: c.name || "",
-    email: c.email || "",
-    phone: c.phone || "",
-  }));
-
+  const contacts = (data.contacts || []).map(mapContact);
+  const loadedSoFar = (page - 1) * pageSize + contacts.length;
+  const last = (data.contacts || [])[(data.contacts || []).length - 1];
   return {
     contacts,
-    total: data.totalCount || contacts.length,
+    total: readSearchTotal(data, loadedSoFar),
     page,
     pageSize,
+    nextSearchAfter: Array.isArray(last?.searchAfter) ? last.searchAfter : undefined,
   };
+}
+
+function listContacts(
+  locationId: string,
+  accessToken: string,
+  page: number,
+  pageSize: number
+): Promise<ContactPage> {
+  return searchContactsPage(locationId, accessToken, page, pageSize);
+}
+
+function searchContacts(
+  locationId: string,
+  accessToken: string,
+  query: string,
+  page: number,
+  pageSize: number
+): Promise<ContactPage> {
+  return searchContactsPage(locationId, accessToken, page, pageSize, query);
 }
 
 // ─── Helper: Save message to GHL custom value ────────────────────────
@@ -327,35 +338,40 @@ async function tagAllContacts(
   locationId: string,
   accessToken: string
 ): Promise<{ total: number; tagged: number; failed: number }> {
-  let allContactIds: string[] = [];
-  let page = 1;
+  const ids = new Set<string>();
   const pageSize = 100;
 
-  // Paginate through all contacts
-  while (true) {
-    const url = `${GHL_BASE_URL}/contacts/?locationId=${encodeURIComponent(locationId)}&page=${page}&limit=${pageSize}`;
-    const resp = await fetch(url, {
-      method: "GET",
-      headers: ghlHeaders(accessToken),
-    });
-
-    if (!resp.ok) {
-      const body = await resp.text();
-      console.error(
-        `[QuickSend] Failed to fetch contacts page ${page}: ${resp.status} ${body}`
+  let cursor: unknown[] | undefined;
+  for (let page = 1; ; page++) {
+    let result: ContactPage;
+    try {
+      result = await searchContactsPage(
+        locationId,
+        accessToken,
+        page,
+        pageSize,
+        undefined,
+        cursor
       );
+    } catch (err) {
+      console.error(`[QuickSend] Failed to fetch contacts page ${page}:`, err);
       break;
     }
-
-    const data = (await resp.json()) as any;
-    const contacts = data.contacts || [];
-    allContactIds = allContactIds.concat(contacts.map((c: any) => c.id));
-
-    if (contacts.length < pageSize) break;
-    page++;
+    const before = ids.size;
+    for (const c of result.contacts) if (c.id) ids.add(c.id);
+    // Stop on a short page, when the total is reached, or if a page adds
+    // nothing new (guards against an endless loop).
+    if (
+      result.contacts.length < pageSize ||
+      ids.size >= result.total ||
+      ids.size === before
+    ) {
+      break;
+    }
+    cursor = result.nextSearchAfter;
   }
 
-  return tagContactsByIds(locationId, accessToken, allContactIds);
+  return tagContactsByIds(locationId, accessToken, Array.from(ids));
 }
 
 // ─── Helper: Tag contacts by IDs ─────────────────────────────────────

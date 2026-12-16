@@ -155,14 +155,21 @@ function ContactSelectionModal({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectAll, setSelectAll] = useState(false);
+  const [page, setPage] = useState(1);
+  const pageSize = 100;
 
-  // tRPC query for fetching contacts
+  // A new search starts again from the first page.
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery]);
+
+  // tRPC query for fetching contacts, one page at a time
   const contactsQuery = trpc.quickSend.getContacts.useQuery(
     {
       locationId,
       search: searchQuery.trim() || undefined,
-      page: 1,
-      pageSize: searchQuery.trim() ? 50 : 100,
+      page,
+      pageSize,
     },
     {
       enabled: open && !!locationId,
@@ -171,17 +178,32 @@ function ContactSelectionModal({
     }
   );
 
-  // Loading state from query
+  // Full-list spinner only for the first page; later pages load under it.
   useEffect(() => {
-    setLoading(contactsQuery.isLoading);
-  }, [contactsQuery.isLoading]);
+    setLoading(contactsQuery.isLoading && page === 1);
+  }, [contactsQuery.isLoading, page]);
 
-  // Update contacts from query result
+  // First page replaces the list; later pages are appended.
   useEffect(() => {
-    if (contactsQuery.data?.contacts) {
-      setAllContacts(contactsQuery.data.contacts);
+    const data = contactsQuery.data;
+    if (!data?.contacts) return;
+    if (data.page === 1) {
+      setAllContacts(data.contacts);
+    } else {
+      setAllContacts(prev => {
+        const seen = new Set(prev.map(c => c.id));
+        return [...prev, ...data.contacts.filter(c => !seen.has(c.id))];
+      });
     }
   }, [contactsQuery.data]);
+
+  // Last known total, so the count stays put while the next page loads.
+  const [totalContacts, setTotalContacts] = useState(0);
+  useEffect(() => {
+    if (contactsQuery.data) setTotalContacts(contactsQuery.data.total);
+  }, [contactsQuery.data]);
+  const hasMore = allContacts.length < totalContacts;
+  const isLoadingMore = contactsQuery.isFetching && page > 1;
 
   // Reset on open
   useEffect(() => {
@@ -189,6 +211,7 @@ function ContactSelectionModal({
       setSelectedIds(new Set());
       setSelectAll(false);
       setSearchQuery("");
+      setPage(1);
       setTab("csv");
     }
   }, [open]);
@@ -318,7 +341,7 @@ function ContactSelectionModal({
                 </div>
                 <span className="qs-all-contacts-label">All Contacts</span>
                 <span className="qs-all-contacts-count">
-                  {contactsQuery.data?.total ?? allContacts.length} contacts
+                  {totalContacts || allContacts.length} contacts
                 </span>
               </div>
 
@@ -421,6 +444,18 @@ function ContactSelectionModal({
                       </div>
                     );
                   })}
+                  {hasMore && (
+                    <button
+                      type="button"
+                      className="qs-load-more"
+                      onClick={() => setPage(p => p + 1)}
+                      disabled={isLoadingMore}
+                    >
+                      {isLoadingMore
+                        ? "Loading..."
+                        : `Load more (showing ${allContacts.length} of ${totalContacts})`}
+                    </button>
+                  )}
                 </div>
               )}
             </>
@@ -447,7 +482,7 @@ function ContactSelectionModal({
           <div className="qs-modal-footer">
             <span className="qs-selected-count">
               {selectAll
-                ? `${contactsQuery.data?.total ?? allContacts.length} contacts selected`
+                ? `${totalContacts || allContacts.length} contacts selected`
                 : `${selectedCount} contact${selectedCount !== 1 ? "s" : ""} selected`}
             </span>
             <div className="qs-modal-footer-actions">
