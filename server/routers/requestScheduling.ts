@@ -14,6 +14,7 @@ import {
   saveCustomValuesOrThrow,
 } from "../helpers/customValueSave.js";
 import { buildFollowUpOffer2CustomValueUpdates } from "./quoteOfferMappings.js";
+import { ensureCustomQuoteLink } from "../helpers/customQuoteLink.js";
 
 const FOLLOW_UP_CUSTOM_VALUE_NAME =
   "08. How Many Times Should We Follow-Up For A Review? (0, 1, 2, or 3)";
@@ -626,6 +627,9 @@ export const requestSchedulingRouter = router({
         },
         "Lead Follow-Up option"
       );
+      if (input.leadFollowUpOption === "Custom Quote & Link") {
+        await ensureCustomQuoteLink(locationId);
+      }
 
       return {
         success: true,
@@ -848,6 +852,9 @@ export const requestSchedulingRouter = router({
         { ...baseUpdates, ...quoteUpdates },
         "Follow Up settings"
       );
+      if (input.leadFollowUpOption === "Custom Quote & Link") {
+        await ensureCustomQuoteLink(locationId);
+      }
 
       return {
         success: true,

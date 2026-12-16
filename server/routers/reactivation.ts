@@ -10,6 +10,7 @@ import {
   buildReactivationOfferCustomValueUpdates,
   readReactivationOfferCustomValues,
 } from "./quoteOfferMappings.js";
+import { ensureCustomQuoteLink } from "../helpers/customQuoteLink.js";
 
 // ─── Reactivation campaign option values ─────────────────────────────
 // "Lite"              → saved as "Lite"         to reactivation_options
@@ -261,6 +262,9 @@ const saveCustomValuesSettingsProcedure = locationProcedure
       { ...baseUpdates, ...quoteUpdates },
       "Reactivation settings"
     );
+    if (input.reactivationOption === "Custom Quote & Link") {
+      await ensureCustomQuoteLink(locationId);
+    }
 
     return { success: true };
   });
