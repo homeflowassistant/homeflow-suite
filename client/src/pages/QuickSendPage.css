@@ -659,6 +659,23 @@
   overflow-y: auto;
 }
 
+.qs-load-more {
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 1px dashed #94a3b8;
+  border-radius: 8px;
+  background: transparent;
+  color: #0ea5e9;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.qs-load-more:disabled {
+  color: #94a3b8;
+  cursor: default;
+}
+
 .qs-contact-item {
   display: flex;
   align-items: center;
