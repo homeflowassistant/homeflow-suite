@@ -14,6 +14,10 @@ import { ENV } from "./_core/env.js";
 import { ghlInstallations, type GHLInstallation } from "../drizzle/schema.js";
 import { INSTALL_CUSTOM_VALUE_DEFAULTS } from "./install-custom-value-defaults.js";
 import {
+  CUSTOM_QUOTE_LINK_KEY,
+  customQuoteLinkValue,
+} from "./helpers/customQuoteLink.js";
+import {
   resetContactForCampaign,
   type CampaignResetDeps,
 } from "./services/campaign-reset-service.js";
@@ -1586,6 +1590,7 @@ export async function updateCustomValuesOnInstall(
     // preserves non-empty values so reinstalling the app is safe.
     const customValuesToSeed = [
       ...INSTALL_CUSTOM_VALUE_DEFAULTS,
+      { name: CUSTOM_QUOTE_LINK_KEY, value: customQuoteLinkValue() },
       {
         name: "Lead Follow-up Options (Lite, SG-Link, Custom-Link)",
         value: "Lite",

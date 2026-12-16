@@ -42,6 +42,10 @@ export const ENV = {
     "https://homeflow-suite.vercel.app",
   customTriggerSubscriptionSecret:
     process.env.CUSTOM_TRIGGER_SUBSCRIPTION_SECRET ?? "",
+  // Site where n8n publishes Custom Quote pages; custom_quote_link is
+  // "<this>/{{contact.quote_slug}}".
+  quotePageBaseUrl:
+    process.env.QUOTE_PAGE_BASE_URL ?? "https://pawsitivelypoopfree.com/quote",
   appDomain:
     process.env.APP_DOMAIN ??
     process.env.VITE_API_URL ??
